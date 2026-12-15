@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import re
 from decimal import Decimal
 
 
@@ -27,4 +28,17 @@ def parse_weight(value) -> float | None:
 
 def normalize_phone(value) -> str | None:
     """T3. Any Uzbek phone spelling -> '+998XXXXXXXXX', or None if it isn't a valid Uzbek number."""
-    raise NotImplementedError
+    if value is None:
+        return None
+    digits = re.sub(r"[^0-9]", "", str(value))
+
+    if len(digits) == 12 and digits.startswith("998"):
+        return "+" + digits
+
+    if len(digits) == 9:
+        return "+998" + digits
+
+    if len(digits) == 10 and digits.startswith("8"):
+        return "+998" + digits[1:]
+
+    return None
