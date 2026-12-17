@@ -109,3 +109,6 @@ are in TASKS.md).
 - Libraries: the standard library, plus pandas, requests and psycopg (already in `requirements.txt`).
 - AI tools are allowed for learning and help. You must be able to explain every line in the defense.
 - Questions: ask in the discussion group. Answers are shared with everyone.
+
+
+**Repository:** https://github.com/Asrbek-Engineer/shipfast-week2
