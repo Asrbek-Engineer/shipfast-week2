@@ -4,7 +4,7 @@ from __future__ import annotations
 import datetime as dt
 import time
 
-import requests  # noqa: F401
+import requests
 
 
 class ApiError(Exception):
@@ -15,23 +15,86 @@ class ApiError(Exception):
         self.status = status
 
 
+RETRY_STATUSES = {429, 500, 502, 503, 504}
+
+
 class ApiClient:
     def __init__(self, base_url, api_key, timeout=2.0, max_retries=4, backoff=0.5, sleep=time.sleep):
         """Keep every argument. Always wait with self.sleep (never time.sleep directly): tests replace it."""
-        raise NotImplementedError
+        self.base_url = base_url.rstrip("/")
+        self.api_key = api_key
+        self.timeout = timeout
+        self.max_retries = max_retries
+        self.backoff = backoff
+        self.sleep = sleep
+        self._rates_cache = {}
 
     def get_json(self, path, params=None):
         """GET base_url + path with retries. Returns the parsed JSON body."""
-        raise NotImplementedError
+        url = self.base_url + path
+        headers = {"X-API-Key": self.api_key}
+        last_status = None
+
+        for attempt in range(self.max_retries + 1):
+            wait = self.backoff * 2 ** attempt
+            try:
+                response = requests.get(
+                    url, params=params, headers=headers, timeout=self.timeout)
+            except (requests.Timeout, requests.ConnectionError):
+                last_status = None
+            else:
+                last_status = response.status_code
+                if response.status_code == 200:
+                    return response.json()
+                if response.status_code not in RETRY_STATUSES:
+                    raise ApiError(response.status_code, response.text[:200])
+                retry_after = response.headers.get("Retry-After")
+                if retry_after:
+                    try:
+                        wait = float(retry_after)
+                    except ValueError:
+                        pass
+
+            if attempt < self.max_retries:
+                self.sleep(wait)
+
+        raise ApiError(
+            last_status, f"gave up on {path} after {self.max_retries} retries")
 
     def get_rates(self, day: dt.date) -> dict:
         """Rates for `day` (or the closest earlier day that has rates, at most 7 days back). Cached."""
-        raise NotImplementedError
+        if day in self._rates_cache:
+            return self._rates_cache[day]
+
+        for days_back in range(8):
+            d = day - dt.timedelta(days=days_back)
+            try:
+                data = self.get_json("/rates", params={"date": d.isoformat()})
+            except ApiError as e:
+                if e.status == 404:
+                    continue
+                raise
+            self._rates_cache[day] = data["rates"]
+            return data["rates"]
+
+        raise ApiError(404, f"no rates for {day} or the 7 days before")
 
     def get_rate(self, day: dt.date, currency: str) -> float:
         """Units of `currency` per 1 USD on `day`. USD is always 1.0 (no request)."""
-        raise NotImplementedError
+        currency = currency.strip().upper()
+        if currency == "USD":
+            return 1.0
+        rates = self.get_rates(day)
+        if currency not in rates:
+            raise ApiError(None, f"no rate for {currency} on {day}")
+        return float(rates[currency])
 
     def get_all_customers(self) -> list:
         """Every customer, following next_page until it is null."""
-        raise NotImplementedError
+        customers = []
+        page = 1
+        while page is not None:
+            data = self.get_json("/customers", params={"page": page})
+            customers.extend(data["items"])
+            page = data.get("next_page")
+        return customers
