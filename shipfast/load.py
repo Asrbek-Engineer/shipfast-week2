@@ -1,7 +1,8 @@
 """T9: idempotent load into PostgreSQL."""
 from __future__ import annotations
 
-import psycopg  # noqa: F401
+import pandas as pd
+import psycopg
 
 DDL = """
 CREATE SCHEMA IF NOT EXISTS shipfast;
@@ -22,6 +23,32 @@ CREATE TABLE IF NOT EXISTS shipfast.shipments (
 """
 
 
+COLUMNS = ["shipment_id", "customer_phone", "carrier_code", "origin_city", "dest_city", "created_at",
+           "promised_date", "weight_kg", "cost", "currency", "status", "updated_at"]
+
+UPSERT = f"""
+INSERT INTO shipfast.shipments ({", ".join(COLUMNS)})
+VALUES ({", ".join(["%s"] * len(COLUMNS))})
+ON CONFLICT (shipment_id) DO UPDATE SET
+    {", ".join(f"{c} = EXCLUDED.{c}" for c in COLUMNS if c != "shipment_id")}
+WHERE shipfast.shipments.updated_at < EXCLUDED.updated_at
+"""
+
+
+def to_db_value(value):
+    if value is None:
+        return None
+    if isinstance(value, pd.Timestamp):
+        return value.to_pydatetime()
+    if not isinstance(value, str) and pd.isna(value):
+        return None
+    return value
+
+
 def load_shipments(clean, dsn: str) -> None:
     """T9. Create the table if needed and upsert `clean` (re-running must not duplicate; older data never wins)."""
-    raise NotImplementedError
+    rows = [tuple(to_db_value(row[c]) for c in COLUMNS) for row in clean.to_dict("records")]
+    with psycopg.connect(dsn) as conn:
+        conn.execute(DDL)
+        with conn.cursor() as cur:
+            cur.executemany(UPSERT, rows)
